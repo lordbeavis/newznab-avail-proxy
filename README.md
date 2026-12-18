@@ -51,6 +51,24 @@ Admin endpoints require the proxy API key (`x-admin-key` header or
 `?apikey=`); search/caps require the same key as `?apikey=` (this is the
 key you give Prowlarr/Sonarr/Radarr).
 
+### Presets and daily limits
+
+The Add upstream form has a preset dropdown (NZBgeek, Usenet Crawler,
+DogNZB, NZBFinder, DrunkenSlug, NZBPlanet, GingaDADDY, NZBsRus — names and
+base URLs taken from Prowlarr's indexer definitions and verified against
+their live caps endpoints) plus a Custom option where you type the name and
+base URL yourself. Selecting a preset fills name + base URL; you only add
+the API key.
+
+Per-upstream daily limits work like Prowlarr's: set queries/day and
+grabs/day per indexer (0 = unlimited), with settings-level defaults for new
+indexers. Query counts increment on every search the proxy fans out;
+grab counts increment when a rewritten grab link is fetched (enclosure
+URLs are rewritten through the proxy's `/get` endpoint so grab limits are
+actually enforceable — turn it off in settings if you prefer direct links).
+Counters persist to `usage.json` and reset at UTC midnight; the GUI shows
+today's usage per indexer and can reset it.
+
 ## Quick start (Docker)
 
 ```bash
