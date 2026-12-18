@@ -371,9 +371,8 @@ const UI_HTML = '<!doctype html><html><head><meta charset="utf-8"><title>Newznab
   + '<style>body{font-family:system-ui;background:#111;color:#ddd;margin:24px}input,select{background:#222;color:#fff;border:1px solid #444;padding:6px;margin:2px}button{background:#245;color:#fff;border:0;padding:7px 12px;cursor:pointer}table{border-collapse:collapse;margin:12px 0}td,th{border:1px solid #333;padding:6px 10px}</style></head><body>'
   + '<h2>Newznab Avail Filter</h2>'
   + '<p>Proxy API key (admin): <input id="adminkey" type="password" size="40"> <button onclick="saveKey()">Save</button></p>'
-  + '<h3>Upstream indexers</h3><div id="ups"></div>'
-  + '<p>Preset: <select id="uppreset" onchange="applyPreset()"></select></p>'
-  + '<p>Name <input id="upname" size="18"> Base URL <input id="upbase" size="42" placeholder="https://api.example.com/api"> API key <input id="upkey" size="30"> Queries/day <input id="upqlimit" size="7" placeholder="0"> Grabs/day <input id="upglimit" size="7" placeholder="0"> <button onclick="addUp()">Add/Replace</button></p>'
+  + '<h3>NZB indexers</h3><div id="ups"></div>'
+  + '<p>Preset: <select id="uppreset" onchange="applyPreset()"></select> Name <input id="upname" size="18"> Base URL <input id="upbase" size="42" placeholder="https://api.example.com/api"> API key <input id="upkey" size="30"> Queries/day <input id="upqlimit" size="7" placeholder="0"> Grabs/day <input id="upglimit" size="7" placeholder="0"> <button onclick="addUp()">Add/Replace</button></p>'
   + '<p style="color:#999">0 = unlimited. Limits reset at UTC midnight.</p>'
   + '<h3>AvailNZB settings</h3>'
   + '<p>Provider host: <input id="provider" size="34"> Max checks/search: <input id="maxcheck" size="6"> Default queries/day: <input id="defq" size="7"> Default grabs/day: <input id="defg" size="7"> Rewrite grab links through proxy: <input id="rewrite" type="checkbox"> AvailNZB key: <input id="availkey" type="password" size="38"> <button onclick="saveSettings()">Save settings</button> <button onclick="resetUsage()">Reset usage</button></p>'
@@ -386,9 +385,9 @@ const UI_HTML = '<!doctype html><html><head><meta charset="utf-8"><title>Newznab
   + 'function saveKey(){localStorage.setItem("adminkey",document.getElementById("adminkey").value);load();}'
   + 'function applyPreset(){const v=document.getElementById("uppreset").value;const p=PRESETS.find(function(x){return x.id===v;});if(p){document.getElementById("upname").value=p.name;document.getElementById("upbase").value=p.base;}}'
   + 'async function load(){'
-  + 'const pr=await fetch("/admin/presets",{headers:H()});if(pr.ok){PRESETS=await pr.json();const sel=document.getElementById("uppreset");sel.innerHTML="<option value=\\"\\">Custom...</option>"+PRESETS.map(function(p){return "<option value=\\""+p.id+"\\">"+p.name+"</option>";}).join("");}'
+  + 'const pr=await fetch("/presets");if(pr.ok){PRESETS=await pr.json();const sel=document.getElementById("uppreset");sel.innerHTML="<option value=\\"\\">Custom...</option>"+PRESETS.map(function(p){return "<option value=\\""+p.id+"\\">"+p.name+"</option>";}).join("");}'
   + 'const r=await fetch("/admin/config",{headers:H()});if(!r.ok){document.getElementById("status").textContent="admin auth failed ("+r.status+")";return;}const c=await r.json();'
-  + 'document.getElementById("status").textContent="upstreams="+c.upstreams.length+" provider="+c.provider+" avail="+c.availConfigured+" verdictCache="+c.verdictCacheSize+" usageDay="+(c.usageDay||"");'
+  + 'document.getElementById("status").textContent="nzb indexers="+c.upstreams.length+" provider="+c.provider+" avail="+c.availConfigured+" verdictCache="+c.verdictCacheSize+" usageDay="+(c.usageDay||"");'
   + 'document.getElementById("provider").value=c.provider||"";document.getElementById("maxcheck").value=c.maxCheck||40;'
   + 'document.getElementById("defq").value=c.defaultQueryLimit||0;document.getElementById("defg").value=c.defaultGrabLimit||0;document.getElementById("rewrite").checked=c.rewriteLinks!==false;'
   + 'let h="<table><tr><th>Name</th><th>Base</th><th>Key</th><th>Query limit</th><th>Grab limit</th><th>Usage today</th><th></th></tr>";'
@@ -467,6 +466,7 @@ async function handle(req, res) {
     }
     return;
   }
+  if (u.pathname === '/presets' && req.method === 'GET') { sendJson(res, 200, PRESETS); return; }
   if (u.pathname.indexOf('/admin/') === 0) {
     if (!adminAuthorized(req, u)) { sendJson(res, 403, { error: 'admin key required' }); return; }
     if (req.method === 'GET' && u.pathname === '/admin/config') { sendJson(res, 200, publicConfig()); return; }
