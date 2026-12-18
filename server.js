@@ -423,7 +423,7 @@ const UI_HTML = `<!doctype html><html><head><meta charset="utf-8"><title>Newznab
 <p id="loginerr" class="err"></p>
 </div>
 <div id="mainui" hidden>
-<p>Proxy API key (admin): <input id="adminkey" type="password" size="40"> <button onclick="saveKey()">Use key</button> <button onclick="doLogout()">Logout</button></p>
+<p><button onclick="doLogout()">Logout</button></p>
 <h3>Proxy API key</h3>
 <p><input id="apikeyfield" type="password" readonly size="44" placeholder="(hidden)"> <button type="button" id="apikeyshowbtn" onclick="toggleApikey()">Show</button> <button type="button" onclick="copyApikey()">Copy</button> <button type="button" onclick="regenApikey()">Regenerate</button></p>
 <p style="color:#999">Regenerating invalidates the old key immediately - update Prowlarr/Sonarr/Radarr after regenerating.</p>
@@ -513,7 +513,7 @@ async function delUp(n){await fetch("/admin/upstreams/"+encodeURIComponent(n),{m
 async function saveSettings(){const b={provider:document.getElementById("provider").value.trim(),maxCheck:parseInt(document.getElementById("maxcheck").value||"40",10),availKey:document.getElementById("availkey").value.trim(),defaultQueryLimit:parseInt(document.getElementById("defq").value||"0",10),defaultGrabLimit:parseInt(document.getElementById("defg").value||"0",10),rewriteLinks:document.getElementById("rewrite").checked};await fetch("/admin/settings",{method:"POST",headers:H(),body:JSON.stringify(b)});load();}
 async function resetUsage(){await fetch("/admin/usage/reset",{method:"POST",headers:H(),body:"{}"});load();}
 async function testSearch(){const q=document.getElementById("tq").value;const r=await fetch("/admin/test",{method:"POST",headers:H(),body:JSON.stringify({t:"tvsearch",q:q,limit:"20"})});const j=await r.json();document.getElementById("testout").textContent=JSON.stringify(j,null,1).slice(0,4000);}
-document.getElementById("adminkey").value=localStorage.getItem("adminkey")||"";boot();
+boot();
 <\/script></body></html>`;
 
 async function doSearch(p) {
