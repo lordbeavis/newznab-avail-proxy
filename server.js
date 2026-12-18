@@ -374,9 +374,9 @@ function readBody(req) {
   });
 }
 function adminAuthorized(req, u) {
-  if (!cfg.apiKey) return true;
   if (sessionUser(req)) return true;
-  return req.headers['x-admin-key'] === cfg.apiKey || u.searchParams.get('apikey') === cfg.apiKey;
+  if (!cfg.admin && !cfg.apiKey) return true;
+  return false;
 }
 function publicConfig() {
   if (usage.day !== todayKey()) usage = { day: todayKey(), counts: {} };
@@ -419,7 +419,7 @@ const UI_HTML = `<!doctype html><html><head><meta charset="utf-8"><title>Newznab
 <div id="loginbox" hidden>
 <h3>Admin login</h3>
 <p>Username <input id="li_user" size="24"> Password <input id="li_pass" type="password" size="28"> <button onclick="doLogin()">Login</button></p>
-<p style="color:#999">No account yet? Reload the page - first-time setup will appear. You can also log in with the proxy API key as the password.</p>
+<p style="color:#999">No account yet? Reload the page - first-time setup will appear.</p>
 <p id="loginerr" class="err"></p>
 </div>
 <div id="mainui" hidden>
@@ -611,8 +611,6 @@ async function handle(req, res) {
     const password = String(b.password || '');
     let okUser = null;
     if (cfg.admin && username === cfg.admin.username && checkPassword(password, cfg.admin)) okUser = username;
-    else if (!username && cfg.apiKey && password === cfg.apiKey) okUser = 'api-key';
-    else if (cfg.apiKey && password === cfg.apiKey && !cfg.admin) okUser = 'api-key';
     if (!okUser) { sendJson(res, 401, { error: 'invalid credentials' }); return; }
     const token = makeSession(okUser);
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Set-Cookie': sessionCookie(token) });
