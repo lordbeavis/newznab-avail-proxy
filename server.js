@@ -402,7 +402,7 @@ function publicConfig() {
 
 // ---------- management UI ----------
 const UI_HTML = `<!doctype html><html><head><meta charset="utf-8"><title>Newznab Avail Filter</title>
-<style>body{font-family:system-ui;background:#111;color:#ddd;margin:24px}input,select{background:#222;color:#fff;border:1px solid #444;padding:6px;margin:2px}button{background:#245;color:#fff;border:0;padding:7px 12px;cursor:pointer}table{border-collapse:collapse;margin:12px 0}td,th{border:1px solid #333;padding:6px 10px}.warn{color:#fc8}.err{color:#f88}</style></head><body>
+<style>body{font-family:system-ui;background:#111;color:#ddd;margin:24px}input,select{background:#222;color:#fff;border:1px solid #444;padding:6px;margin:2px}button{background:#245;color:#fff;border:0;padding:7px 12px;cursor:pointer}table{border-collapse:collapse;margin:12px 0}td,th{border:1px solid #333;padding:6px 10px}.warn{color:#fc8}.err{color:#f88}#testout{height:320px;overflow:auto;border:1px solid #333;background:#1a1a1a;padding:8px;white-space:pre-wrap}</style></head><body>
 <h2>Newznab Avail Filter</h2>
 <div id="setupwiz" hidden>
 <h3>First-time setup</h3>
@@ -434,7 +434,7 @@ const UI_HTML = `<!doctype html><html><head><meta charset="utf-8"><title>Newznab
 <p>Provider host: <input id="provider" size="34"> Max checks/search: <input id="maxcheck" size="6"> Default queries/day: <input id="defq" size="7"> Default grabs/day: <input id="defg" size="7"> Rewrite grab links through proxy: <input id="rewrite" type="checkbox"> AvailNZB key: <input id="availkey" type="password" size="38"> <button onclick="saveSettings()">Save settings</button> <button onclick="resetUsage()">Reset usage</button></p>
 <p id="status"></p>
 <h3>Test search</h3>
-<p>Query <input id="tq" size="50" value="60 Days In S04E04"> <button onclick="testSearch()">Search</button></p><pre id="testout"></pre>
+<p>Query <input id="tq" size="50" value="60 Days In S04E04"> <button onclick="testSearch()">Search</button></p><pre id="testout">(test search results appear here)</pre>
 </div>
 <script>
 let PRESETS=[]; let ME=null;
