@@ -39,7 +39,13 @@ Limitations, honestly:
 
 ## Management GUI
 
-Open `http://<host>:9338/ui` and enter the proxy API key once. From there
+Open `http://<host>:9338/ui`. On first run (no admin account yet) a setup
+wizard appears: create the admin username/password (stored scrypt-hashed in
+`config.json`), then generate the proxy API key there and copy it into
+Prowlarr/Sonarr/Radarr. After that the GUI asks for admin login (session
+cookie, 7 days, in-memory — a restart logs you out). The proxy API key also
+works as a fallback admin credential, and rotating the key in the GUI
+immediately invalidates the old one for searches. From there
 you can:
 
 - add/remove/replace upstream indexers (name, base URL, API key) — changes

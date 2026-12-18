@@ -6,6 +6,7 @@
 // definitions and verified against their live caps endpoints.
 const http = require('http');
 const fs = require('fs');
+const crypto = require('crypto');
 
 const env = process.env;
 const PRESETS = [
@@ -46,6 +47,8 @@ function loadConfigFile() {
     if (Array.isArray(j.upstreams) && j.upstreams.length) cfg.upstreams = j.upstreams;
     if (typeof j.availKey === 'string' && j.availKey) cfg.availKey = j.availKey;
     if (typeof j.provider === 'string' && j.provider) cfg.provider = j.provider;
+    if (typeof j.apiKey === 'string' && j.apiKey) cfg.apiKey = j.apiKey;
+    if (j.admin && typeof j.admin === 'object' && j.admin.username && j.admin.salt && j.admin.hash) cfg.admin = j.admin;
     if (Number.isFinite(j.maxCheck)) cfg.maxCheck = j.maxCheck;
     if (Number.isFinite(j.defaultQueryLimit)) cfg.defaultQueryLimit = j.defaultQueryLimit;
     if (Number.isFinite(j.defaultGrabLimit)) cfg.defaultGrabLimit = j.defaultGrabLimit;
@@ -59,11 +62,41 @@ function saveConfigFile() {
       upstreams: cfg.upstreams, availKey: cfg.availKey, provider: cfg.provider,
       maxCheck: cfg.maxCheck, defaultQueryLimit: cfg.defaultQueryLimit,
       defaultGrabLimit: cfg.defaultGrabLimit, rewriteLinks: cfg.rewriteLinks,
+      apiKey: cfg.apiKey, admin: cfg.admin || null,
     };
     fs.writeFileSync(cfg.configFile, JSON.stringify(data, null, 1), { mode: 0o600 });
   } catch (e) { log('config save err', String(e).slice(0, 160)); }
 }
 loadConfigFile();
+
+// ---------- admin sessions (in-memory; restart = logout) ----------
+const sessions = new Map();
+function hashPassword(password, salt) {
+  return crypto.scryptSync(String(password), salt, 64).toString('hex');
+}
+function checkPassword(password, admin) {
+  if (!admin || !admin.salt || !admin.hash) return false;
+  const got = Buffer.from(hashPassword(password, admin.salt), 'hex');
+  const want = Buffer.from(admin.hash, 'hex');
+  return got.length === want.length && crypto.timingSafeEqual(got, want);
+}
+function makeSession(username) {
+  const token = crypto.randomBytes(32).toString('hex');
+  sessions.set(token, { username: username, t: Date.now() });
+  return token;
+}
+function sessionUser(req) {
+  const cookie = String(req.headers.cookie || '');
+  const m = /(?:^|;\s*)session=([0-9a-f]{64})/.exec(cookie);
+  if (!m) return null;
+  const s = sessions.get(m[1]);
+  if (!s) return null;
+  if (Date.now() - s.t > 7 * 86400000) { sessions.delete(m[1]); return null; }
+  return s.username;
+}
+function sessionCookie(token) {
+  return 'session=' + token + '; HttpOnly; Path=/; SameSite=Lax; Max-Age=604800';
+}
 function effQueryLimit(up) { return Number.isFinite(up.queryLimit) ? up.queryLimit : cfg.defaultQueryLimit; }
 function effGrabLimit(up) { return Number.isFinite(up.grabLimit) ? up.grabLimit : cfg.defaultGrabLimit; }
 
@@ -342,6 +375,7 @@ function readBody(req) {
 }
 function adminAuthorized(req, u) {
   if (!cfg.apiKey) return true;
+  if (sessionUser(req)) return true;
   return req.headers['x-admin-key'] === cfg.apiKey || u.searchParams.get('apikey') === cfg.apiKey;
 }
 function publicConfig() {
@@ -367,39 +401,90 @@ function publicConfig() {
 }
 
 // ---------- management UI ----------
-const UI_HTML = '<!doctype html><html><head><meta charset="utf-8"><title>Newznab Avail Filter</title>'
-  + '<style>body{font-family:system-ui;background:#111;color:#ddd;margin:24px}input,select{background:#222;color:#fff;border:1px solid #444;padding:6px;margin:2px}button{background:#245;color:#fff;border:0;padding:7px 12px;cursor:pointer}table{border-collapse:collapse;margin:12px 0}td,th{border:1px solid #333;padding:6px 10px}</style></head><body>'
-  + '<h2>Newznab Avail Filter</h2>'
-  + '<p>Proxy API key (admin): <input id="adminkey" type="password" size="40"> <button onclick="saveKey()">Save</button></p>'
-  + '<h3>NZB indexers</h3><div id="ups"></div>'
-  + '<p>Preset: <select id="uppreset" onchange="applyPreset()"></select> Name <input id="upname" size="18"> Base URL <input id="upbase" size="42" placeholder="https://api.example.com/api"> API key <input id="upkey" size="30"> Queries/day <input id="upqlimit" size="7" placeholder="0"> Grabs/day <input id="upglimit" size="7" placeholder="0"> <button onclick="addUp()">Add/Replace</button></p>'
-  + '<p style="color:#999">0 = unlimited. Limits reset at UTC midnight.</p>'
-  + '<h3>AvailNZB settings</h3>'
-  + '<p>Provider host: <input id="provider" size="34"> Max checks/search: <input id="maxcheck" size="6"> Default queries/day: <input id="defq" size="7"> Default grabs/day: <input id="defg" size="7"> Rewrite grab links through proxy: <input id="rewrite" type="checkbox"> AvailNZB key: <input id="availkey" type="password" size="38"> <button onclick="saveSettings()">Save settings</button> <button onclick="resetUsage()">Reset usage</button></p>'
-  + '<p id="status"></p>'
-  + '<h3>Test search</h3>'
-  + '<p>Query <input id="tq" size="50" value="60 Days In S04E04"> <button onclick="testSearch()">Search</button></p><pre id="testout"></pre>'
-  + '<script>'
-  + 'let PRESETS=[];'
-  + 'function H(){return {"x-admin-key":localStorage.getItem("adminkey")||"","Content-Type":"application/json"};}'
-  + 'function saveKey(){localStorage.setItem("adminkey",document.getElementById("adminkey").value);load();}'
-  + 'function applyPreset(){const v=document.getElementById("uppreset").value;const p=PRESETS.find(function(x){return x.id===v;});if(p){document.getElementById("upname").value=p.name;document.getElementById("upbase").value=p.base;}}'
-  + 'async function load(){'
-  + 'const pr=await fetch("/presets");if(pr.ok){PRESETS=await pr.json();const sel=document.getElementById("uppreset");sel.innerHTML="<option value=\\"\\">Custom...</option>"+PRESETS.map(function(p){return "<option value=\\""+p.id+"\\">"+p.name+"</option>";}).join("");}'
-  + 'const r=await fetch("/admin/config",{headers:H()});if(!r.ok){document.getElementById("status").textContent="admin auth failed ("+r.status+")";return;}const c=await r.json();'
-  + 'document.getElementById("status").textContent="nzb indexers="+c.upstreams.length+" provider="+c.provider+" avail="+c.availConfigured+" verdictCache="+c.verdictCacheSize+" usageDay="+(c.usageDay||"");'
-  + 'document.getElementById("provider").value=c.provider||"";document.getElementById("maxcheck").value=c.maxCheck||40;'
-  + 'document.getElementById("defq").value=c.defaultQueryLimit||0;document.getElementById("defg").value=c.defaultGrabLimit||0;document.getElementById("rewrite").checked=c.rewriteLinks!==false;'
-  + 'let h="<table><tr><th>Name</th><th>Base</th><th>Key</th><th>Query limit</th><th>Grab limit</th><th>Usage today</th><th></th></tr>";'
-  + 'c.upstreams.forEach(function(u){h+="<tr><td>"+u.name+"</td><td>"+u.base+"</td><td>"+(u.keySet?"set ("+u.keyLen+")":"none")+"</td><td>"+u.queryLimit+"</td><td>"+u.grabLimit+"</td><td>q"+u.usageToday.q+" g"+u.usageToday.g+"</td><td><button onclick=\\"delUp(String.fromCharCode(39)+u.name.replace(/\'/g,\'\' )+"\\">Delete</button></td></tr>";});'
-  + 'document.getElementById("ups").innerHTML=h+"</table>";}'
-  + 'async function addUp(){const b={name:document.getElementById("upname").value.trim(),base:document.getElementById("upbase").value.trim(),key:document.getElementById("upkey").value.trim(),queryLimit:parseInt(document.getElementById("upqlimit").value||"0",10),grabLimit:parseInt(document.getElementById("upglimit").value||"0",10)};await fetch("/admin/upstreams",{method:"POST",headers:H(),body:JSON.stringify(b)});load();}'
-  + 'async function delUp(n){await fetch("/admin/upstreams/"+encodeURIComponent(n),{method:"DELETE",headers:H()});load();}'
-  + 'async function saveSettings(){const b={provider:document.getElementById("provider").value.trim(),maxCheck:parseInt(document.getElementById("maxcheck").value||"40",10),availKey:document.getElementById("availkey").value.trim(),defaultQueryLimit:parseInt(document.getElementById("defq").value||"0",10),defaultGrabLimit:parseInt(document.getElementById("defg").value||"0",10),rewriteLinks:document.getElementById("rewrite").checked};await fetch("/admin/settings",{method:"POST",headers:H(),body:JSON.stringify(b)});load();}'
-  + 'async function resetUsage(){await fetch("/admin/usage/reset",{method:"POST",headers:H(),body:"{}"});load();}'
-  + 'async function testSearch(){const q=document.getElementById("tq").value;const r=await fetch("/admin/test",{method:"POST",headers:H(),body:JSON.stringify({t:"tvsearch",q:q,limit:"20"})});const j=await r.json();document.getElementById("testout").textContent=JSON.stringify(j,null,1).slice(0,4000);}'
-  + 'document.getElementById("adminkey").value=localStorage.getItem("adminkey")||"";load();'
-  + '<\/script></body></html>';
+const UI_HTML = `<!doctype html><html><head><meta charset="utf-8"><title>Newznab Avail Filter</title>
+<style>body{font-family:system-ui;background:#111;color:#ddd;margin:24px}input,select{background:#222;color:#fff;border:1px solid #444;padding:6px;margin:2px}button{background:#245;color:#fff;border:0;padding:7px 12px;cursor:pointer}table{border-collapse:collapse;margin:12px 0}td,th{border:1px solid #333;padding:6px 10px}.warn{color:#fc8}.err{color:#f88}</style></head><body>
+<h2>Newznab Avail Filter</h2>
+<div id="setupwiz" hidden>
+<h3>First-time setup</h3>
+<p>Create the admin login for this proxy.</p>
+<p>Username <input id="su_user" size="24"> Password <input id="su_pass" type="password" size="28"> <button onclick="doSetup()">Create admin</button></p>
+<div id="setupstep2" hidden>
+<p>Admin created. Now generate the proxy API key (used by Prowlarr/Sonarr/Radarr):</p>
+<p><button onclick="genKey()">Generate proxy API key</button></p>
+<p id="genkeyout" class="warn"></p>
+<p class="warn">Copy this key into Prowlarr. Rotating it later invalidates registrations in your *arrs.</p>
+<p><button onclick="enterGui()">Enter GUI</button></p>
+</div>
+</div>
+<div id="loginbox" hidden>
+<h3>Admin login</h3>
+<p>Username <input id="li_user" size="24"> Password <input id="li_pass" type="password" size="28"> <button onclick="doLogin()">Login</button></p>
+<p style="color:#999">No account yet? Reload the page - first-time setup will appear. You can also log in with the proxy API key as the password.</p>
+<p id="loginerr" class="err"></p>
+</div>
+<div id="mainui" hidden>
+<p>Proxy API key (admin): <input id="adminkey" type="password" size="40"> <button onclick="saveKey()">Use key</button> <button onclick="doLogout()">Logout</button></p>
+<h3>NZB indexers</h3><div id="ups"></div>
+<p>Preset: <select id="uppreset" onchange="applyPreset()"></select> Name <input id="upname" size="18"> Base URL <input id="upbase" size="42" placeholder="https://api.example.com/api"> API key <input id="upkey" size="30"> Queries/day <input id="upqlimit" size="7" placeholder="0"> Grabs/day <input id="upglimit" size="7" placeholder="0"> <button onclick="addUp()">Add/Replace</button></p>
+<p style="color:#999">0 = unlimited. Limits reset at UTC midnight.</p>
+<h3>AvailNZB settings</h3>
+<p>Provider host: <input id="provider" size="34"> Max checks/search: <input id="maxcheck" size="6"> Default queries/day: <input id="defq" size="7"> Default grabs/day: <input id="defg" size="7"> Rewrite grab links through proxy: <input id="rewrite" type="checkbox"> AvailNZB key: <input id="availkey" type="password" size="38"> <button onclick="saveSettings()">Save settings</button> <button onclick="resetUsage()">Reset usage</button></p>
+<p id="status"></p>
+<h3>Test search</h3>
+<p>Query <input id="tq" size="50" value="60 Days In S04E04"> <button onclick="testSearch()">Search</button></p><pre id="testout"></pre>
+</div>
+<script>
+let PRESETS=[]; let ME=null;
+function H(){return {"x-admin-key":localStorage.getItem("adminkey")||"","Content-Type":"application/json"};}
+function show(id){document.getElementById(id).hidden=false;}
+function hide(id){document.getElementById(id).hidden=true;}
+function saveKey(){localStorage.setItem("adminkey",document.getElementById("adminkey").value);boot();}
+async function boot(){
+  const pr=await fetch("/presets"); if(pr.ok){PRESETS=await pr.json();const sel=document.getElementById("uppreset");sel.innerHTML="<option value=\\"\\">Custom...</option>"+PRESETS.map(function(p){return "<option value=\\""+p.id+"\\">"+p.name+"</option>";}).join("");}
+  let me=null; try{const r=await fetch("/auth/me"); me=await r.json();}catch(e){}
+  ME=me;
+  if(me && me.setupNeeded){hide("loginbox");hide("mainui");show("setupwiz");return;}
+  if(me && me.loggedIn){hide("setupwiz");hide("loginbox");show("mainui");load();return;}
+  if(localStorage.getItem("adminkey")){const r=await fetch("/admin/config",{headers:H()});if(r.ok){hide("setupwiz");hide("loginbox");show("mainui");load();return;}}
+  hide("setupwiz");hide("mainui");show("loginbox");
+}
+function enterGui(){hide("setupwiz");show("mainui");load();}
+async function doSetup(){
+  const b={username:document.getElementById("su_user").value.trim(),password:document.getElementById("su_pass").value};
+  const r=await fetch("/auth/setup",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)});
+  if(!r.ok){document.getElementById("setupstep2").textContent="setup failed ("+r.status+")";return;}
+  show("setupstep2");
+}
+async function genKey(){
+  const r=await fetch("/admin/genkey",{method:"POST",headers:H(),body:"{}"});
+  const j=await r.json();
+  document.getElementById("genkeyout").textContent=j.apiKey?("Proxy API key: "+j.apiKey):("error "+"status "+r.status);
+  if(j.apiKey){localStorage.setItem("adminkey",j.apiKey);}
+}
+async function doLogin(){
+  const b={username:document.getElementById("li_user").value.trim(),password:document.getElementById("li_pass").value};
+  const r=await fetch("/auth/login",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)});
+  if(!r.ok){document.getElementById("loginerr").textContent="login failed ("+r.status+")";return;}
+  hide("loginbox");show("mainui");load();
+}
+async function doLogout(){try{await fetch("/auth/logout",{method:"POST",headers:H(),body:"{}"});}catch(e){} localStorage.removeItem("adminkey");location.reload();}
+function applyPreset(){const v=document.getElementById("uppreset").value;const p=PRESETS.find(function(x){return x.id===v;});if(p){document.getElementById("upname").value=p.name;document.getElementById("upbase").value=p.base;}}
+async function load(){
+  const r=await fetch("/admin/config",{headers:H()});if(!r.ok){document.getElementById("status").textContent="admin auth failed ("+r.status+")";return;}const c=await r.json();
+  document.getElementById("status").textContent="nzb indexers="+c.upstreams.length+" provider="+c.provider+" avail="+c.availConfigured+" verdictCache="+c.verdictCacheSize+" usageDay="+(c.usageDay||"");
+  document.getElementById("provider").value=c.provider||"";document.getElementById("maxcheck").value=c.maxCheck||40;
+  document.getElementById("defq").value=c.defaultQueryLimit||0;document.getElementById("defg").value=c.defaultGrabLimit||0;document.getElementById("rewrite").checked=c.rewriteLinks!==false;
+  let h="<table><tr><th>Name</th><th>Base</th><th>Key</th><th>Query limit</th><th>Grab limit</th><th>Usage today</th><th></th></tr>";
+  c.upstreams.forEach(function(u){h+="<tr><td>"+u.name+"</td><td>"+u.base+"</td><td>"+(u.keySet?"set ("+u.keyLen+")":"none")+"</td><td>"+u.queryLimit+"</td><td>"+u.grabLimit+"</td><td>q"+u.usageToday.q+" g"+u.usageToday.g+"</td><td><button onclick=\\"delUp('"+u.name.replace(/'/g,"")+"')\\">Delete</button></td></tr>";});
+  document.getElementById("ups").innerHTML=h+"</table>";
+}
+async function addUp(){const b={name:document.getElementById("upname").value.trim(),base:document.getElementById("upbase").value.trim(),key:document.getElementById("upkey").value.trim(),queryLimit:parseInt(document.getElementById("upqlimit").value||"0",10),grabLimit:parseInt(document.getElementById("upglimit").value||"0",10)};await fetch("/admin/upstreams",{method:"POST",headers:H(),body:JSON.stringify(b)});load();}
+async function delUp(n){await fetch("/admin/upstreams/"+encodeURIComponent(n),{method:"DELETE",headers:H()});load();}
+async function saveSettings(){const b={provider:document.getElementById("provider").value.trim(),maxCheck:parseInt(document.getElementById("maxcheck").value||"40",10),availKey:document.getElementById("availkey").value.trim(),defaultQueryLimit:parseInt(document.getElementById("defq").value||"0",10),defaultGrabLimit:parseInt(document.getElementById("defg").value||"0",10),rewriteLinks:document.getElementById("rewrite").checked};await fetch("/admin/settings",{method:"POST",headers:H(),body:JSON.stringify(b)});load();}
+async function resetUsage(){await fetch("/admin/usage/reset",{method:"POST",headers:H(),body:"{}"});load();}
+async function testSearch(){const q=document.getElementById("tq").value;const r=await fetch("/admin/test",{method:"POST",headers:H(),body:JSON.stringify({t:"tvsearch",q:q,limit:"20"})});const j=await r.json();document.getElementById("testout").textContent=JSON.stringify(j,null,1).slice(0,4000);}
+document.getElementById("adminkey").value=localStorage.getItem("adminkey")||"";boot();
+<\/script></body></html>`;
 
 async function doSearch(p) {
   const t = String(p.t || 'search');
@@ -467,6 +552,51 @@ async function handle(req, res) {
     return;
   }
   if (u.pathname === '/presets' && req.method === 'GET') { sendJson(res, 200, PRESETS); return; }
+  if (u.pathname === '/auth/me' && req.method === 'GET') {
+    const un = sessionUser(req);
+    sendJson(res, 200, { setupNeeded: !cfg.admin, loggedIn: !!un, username: un || null });
+    return;
+  }
+  if (u.pathname === '/auth/setup' && req.method === 'POST') {
+    if (cfg.admin) { sendJson(res, 409, { error: 'admin already exists' }); return; }
+    const b = await readBody(req);
+    const username = String(b.username || '').trim();
+    const password = String(b.password || '');
+    if (!/^[A-Za-z0-9_.-]{3,32}$/.test(username) || password.length < 8) {
+      sendJson(res, 400, { error: 'username 3-32 chars [A-Za-z0-9_.-], password min 8 chars' });
+      return;
+    }
+    const salt = crypto.randomBytes(16).toString('hex');
+    cfg.admin = { username: username, salt: salt, hash: hashPassword(password, salt), createdAt: new Date().toISOString() };
+    saveConfigFile();
+    const token = makeSession(username);
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Set-Cookie': sessionCookie(token) });
+    res.end(JSON.stringify({ ok: true, username: username }));
+    log('admin created via setup wizard:', username);
+    return;
+  }
+  if (u.pathname === '/auth/login' && req.method === 'POST') {
+    const b = await readBody(req);
+    const username = String(b.username || '').trim();
+    const password = String(b.password || '');
+    let okUser = null;
+    if (cfg.admin && username === cfg.admin.username && checkPassword(password, cfg.admin)) okUser = username;
+    else if (!username && cfg.apiKey && password === cfg.apiKey) okUser = 'api-key';
+    else if (cfg.apiKey && password === cfg.apiKey && !cfg.admin) okUser = 'api-key';
+    if (!okUser) { sendJson(res, 401, { error: 'invalid credentials' }); return; }
+    const token = makeSession(okUser);
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Set-Cookie': sessionCookie(token) });
+    res.end(JSON.stringify({ ok: true, username: okUser }));
+    return;
+  }
+  if (u.pathname === '/auth/logout' && req.method === 'POST') {
+    const cookie = String(req.headers.cookie || '');
+    const m = /(?:^|;\s*)session=([0-9a-f]{64})/.exec(cookie);
+    if (m) sessions.delete(m[1]);
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Set-Cookie': 'session=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0' });
+    res.end(JSON.stringify({ ok: true }));
+    return;
+  }
   if (u.pathname.indexOf('/admin/') === 0) {
     if (!adminAuthorized(req, u)) { sendJson(res, 403, { error: 'admin key required' }); return; }
     if (req.method === 'GET' && u.pathname === '/admin/config') { sendJson(res, 200, publicConfig()); return; }
@@ -499,6 +629,13 @@ async function handle(req, res) {
       saveConfigFile();
       log('admin upstream deleted', name, cfg.upstreams.length < before);
       sendJson(res, 200, publicConfig());
+      return;
+    }
+    if (req.method === 'POST' && u.pathname === '/admin/genkey') {
+      cfg.apiKey = 'pk_' + crypto.randomBytes(24).toString('hex');
+      saveConfigFile();
+      log('admin generated new proxy API key');
+      sendJson(res, 200, { apiKey: cfg.apiKey });
       return;
     }
     if (req.method === 'POST' && u.pathname === '/admin/settings') {
