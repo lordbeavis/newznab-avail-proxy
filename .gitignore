@@ -1,0 +1,7 @@
+env
+avail_key.txt
+config.json
+cache-store.json
+cache-store.json.tmp
+*.bak-*
+node_modules/
