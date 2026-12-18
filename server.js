@@ -424,6 +424,9 @@ const UI_HTML = `<!doctype html><html><head><meta charset="utf-8"><title>Newznab
 </div>
 <div id="mainui" hidden>
 <p>Proxy API key (admin): <input id="adminkey" type="password" size="40"> <button onclick="saveKey()">Use key</button> <button onclick="doLogout()">Logout</button></p>
+<h3>Proxy API key</h3>
+<p><input id="apikeyfield" type="password" readonly size="44" placeholder="(hidden)"> <button type="button" id="apikeyshowbtn" onclick="toggleApikey()">Show</button> <button type="button" onclick="copyApikey()">Copy</button> <button type="button" onclick="regenApikey()">Regenerate</button></p>
+<p style="color:#999">Regenerating invalidates the old key immediately - update Prowlarr/Sonarr/Radarr after regenerating.</p>
 <h3>NZB indexers</h3><div id="ups"></div>
 <p>Preset: <select id="uppreset" onchange="applyPreset()"></select> Name <input id="upname" size="18"> Base URL <input id="upbase" size="42" placeholder="https://api.example.com/api"> API key <input id="upkey" size="30"> Queries/day <input id="upqlimit" size="7" placeholder="0"> Grabs/day <input id="upglimit" size="7" placeholder="0"> <button onclick="addUp()">Add/Replace</button></p>
 <p style="color:#999">0 = unlimited. Limits reset at UTC midnight.</p>
@@ -459,7 +462,7 @@ async function genKey(){
   const r=await fetch("/admin/genkey",{method:"POST",headers:H(),body:"{}"});
   const j=await r.json();
   document.getElementById("genkeyout").textContent=j.apiKey?("Proxy API key: "+j.apiKey):("error "+"status "+r.status);
-  if(j.apiKey){localStorage.setItem("adminkey",j.apiKey);}
+  if(j.apiKey){localStorage.setItem("adminkey",j.apiKey);const f=document.getElementById("apikeyfield");if(f){f.value=j.apiKey;f.type="text";f.dataset.shown="1";document.getElementById("apikeyshowbtn").textContent="Hide";}}
 }
 async function doLogin(){
   const b={username:document.getElementById("li_user").value.trim(),password:document.getElementById("li_pass").value};
@@ -469,6 +472,33 @@ async function doLogin(){
 }
 async function doLogout(){try{await fetch("/auth/logout",{method:"POST",headers:H(),body:"{}"});}catch(e){} localStorage.removeItem("adminkey");location.reload();}
 function applyPreset(){const v=document.getElementById("uppreset").value;const p=PRESETS.find(function(x){return x.id===v;});if(p){document.getElementById("upname").value=p.name;document.getElementById("upbase").value=p.base;}}
+async function fetchApikey(){
+  const r=await fetch("/admin/apikey",{headers:H()});
+  if(!r.ok) throw new Error("apikey fetch "+r.status);
+  const j=await r.json(); return j.apiKey||"";
+}
+async function toggleApikey(){
+  const f=document.getElementById("apikeyfield");
+  if(f.dataset.shown==="1"){f.type="password";f.dataset.shown="0";document.getElementById("apikeyshowbtn").textContent="Show";return;}
+  try{const k=await fetchApikey();f.value=k;f.type="text";f.dataset.shown="1";document.getElementById("apikeyshowbtn").textContent="Hide";}
+  catch(e){document.getElementById("status").textContent="could not load api key ("+e.message+")";}
+}
+async function copyApikey(){
+  const f=document.getElementById("apikeyfield");
+  try{
+    if(f.dataset.shown!=="1"||!f.value){f.value=await fetchApikey();f.type="text";f.dataset.shown="1";document.getElementById("apikeyshowbtn").textContent="Hide";}
+    if(navigator.clipboard&&navigator.clipboard.writeText){await navigator.clipboard.writeText(f.value);}
+    else{f.select();document.execCommand("copy");}
+    document.getElementById("status").textContent="proxy api key copied";
+  }catch(e){document.getElementById("status").textContent="copy failed ("+e.message+")";}
+}
+async function regenApikey(){
+  if(!confirm("Generate a new proxy API key? Searches with the old key will fail immediately - update Prowlarr/Sonarr/Radarr afterwards.")) return;
+  const r=await fetch("/admin/genkey",{method:"POST",headers:H(),body:"{}"});
+  const j=await r.json();
+  if(j.apiKey){const f=document.getElementById("apikeyfield");f.value=j.apiKey;f.type="text";f.dataset.shown="1";document.getElementById("apikeyshowbtn").textContent="Hide";localStorage.setItem("adminkey",j.apiKey);document.getElementById("status").textContent="new proxy api key generated - update your *arr registrations";}
+  else{document.getElementById("status").textContent="regenerate failed ("+r.status+")";}
+}
 async function load(){
   const r=await fetch("/admin/config",{headers:H()});if(!r.ok){document.getElementById("status").textContent="admin auth failed ("+r.status+")";return;}const c=await r.json();
   document.getElementById("status").textContent="nzb indexers="+c.upstreams.length+" provider="+c.provider+" avail="+c.availConfigured+" verdictCache="+c.verdictCacheSize+" usageDay="+(c.usageDay||"");
@@ -631,6 +661,7 @@ async function handle(req, res) {
       sendJson(res, 200, publicConfig());
       return;
     }
+    if (req.method === 'GET' && u.pathname === '/admin/apikey') { sendJson(res, 200, { apiKey: cfg.apiKey }); return; }
     if (req.method === 'POST' && u.pathname === '/admin/genkey') {
       cfg.apiKey = 'pk_' + crypto.randomBytes(24).toString('hex');
       saveConfigFile();

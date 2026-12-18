@@ -45,7 +45,9 @@ wizard appears: create the admin username/password (stored scrypt-hashed in
 Prowlarr/Sonarr/Radarr. After that the GUI asks for admin login (session
 cookie, 7 days, in-memory — a restart logs you out). The proxy API key also
 works as a fallback admin credential, and rotating the key in the GUI
-immediately invalidates the old one for searches. From there
+immediately invalidates the old one for searches. The main GUI also has a
+Proxy API key panel like Sonarr/Radarr's: masked field with Show/Hide,
+Copy, and Regenerate (with confirmation). From there
 you can:
 
 - add/remove/replace upstream indexers (name, base URL, API key) — changes
